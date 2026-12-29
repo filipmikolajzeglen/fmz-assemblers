@@ -1,0 +1,203 @@
+package com.filipmikolajzeglen.assemblers
+
+import jakarta.persistence.OptimisticLockException
+import org.hibernate.SessionFactory
+import org.hibernate.cfg.Configuration
+import org.hibernate.exception.ConstraintViolationException
+import org.testcontainers.containers.PostgreSQLContainer
+import spock.lang.Shared
+import spock.lang.Specification
+
+import static com.filipmikolajzeglen.assemblers.Catalog.*
+
+class ProjectionSpec extends Specification {
+
+   @Shared PostgreSQLContainer postgres = new PostgreSQLContainer('postgres:16-alpine')
+   @Shared SessionFactory factory
+
+   def setupSpec() {
+      postgres.start()
+      factory = new Configuration()
+            .addAnnotatedClass(Item)
+            .setProperty('jakarta.persistence.jdbc.url', postgres.jdbcUrl)
+            .setProperty('jakarta.persistence.jdbc.user', postgres.username)
+            .setProperty('jakarta.persistence.jdbc.password', postgres.password)
+            .setProperty('hibernate.hbm2ddl.auto', 'create-drop')
+            .setProperty('hibernate.generate_statistics', 'true')
+            .buildSessionFactory()
+   }
+
+   def cleanupSpec() {
+      factory?.close()
+      postgres.stop()
+   }
+
+   def "project only requested rows with the same ordering and metadata on #backend"() {
+      given:
+      def em = backend == 'PostgreSQL' ? factory.createEntityManager() : null
+      em?.transaction?.begin()
+      def catalog = new Catalog(em)
+      def ids = ['C', 'A', 'B', 'A'].withIndex().collect { label, index ->
+         catalog.create.execute(new Request("S$index", label, 30)).id()
+      }
+      em?.clear()
+      def mapped = []
+      def many = catalog.search(null, Assembler.of { item ->
+         mapped << item.itemId
+         catalog.summary.assemble(item)
+      })
+      def one = catalog.search('S2', catalog.detail)
+      def empty = catalog.search('missing', catalog.summary)
+      def byName = sort('name')
+      def newest = sort('newest')
+      def stats = factory.statistics
+      stats.clear()
+
+      expect:
+      many.count() == 4L
+      many.exists()
+      !empty.exists()
+      mapped.empty
+      !em || stats.prepareStatementCount == 3
+      !em || stats.entityLoadCount == 0
+      one.single() == new Detail(new Summary(ids[2], 'B'), 30)
+      one.optional().get() == one.single()
+      empty.optional().isEmpty()
+      empty.first().isEmpty()
+
+      when:
+      stats.clear()
+      def page = many.paged(1, 2, byName)
+
+      then:
+      page.content*.id() == ids[2, 0]
+      [page.page, page.size, page.totalElements, page.totalPages] == [1, 2, 4L, 2]
+      mapped == ids[2, 0]
+      !em || stats.prepareStatementCount == 2
+
+      when:
+      stats.clear()
+      mapped.clear()
+      def slice = many.sliced(1, 2, byName)
+
+      then:
+      slice.content*.id() == ids[3, 2]
+      [slice.offset, slice.limit, slice.hasNext] == [1, 2, true]
+      mapped == ids[3, 2]
+      !em || stats.prepareStatementCount == 1
+      !many.sliced(2, 2, byName).hasNext
+      many.paged(5, 2).content.empty
+      many.first(byName).get().id() == ids[1]
+      many.first(byName, newest).get().id() == ids[3]
+      many.all(byName)*.id() == ids[1, 3, 2, 0]
+      many.all()*.id() == ids
+
+      when:
+      mapped.clear()
+      em?.clear()
+      stats.clear()
+      many.optional()
+
+      then:
+      thrown(IllegalStateException)
+      mapped.empty
+      !em || stats.entityLoadCount == 2
+
+      when:
+      em?.clear()
+      stats.clear()
+      many.single()
+
+      then:
+      thrown(IllegalStateException)
+      mapped.empty
+      !em || stats.entityLoadCount == 2
+
+      when:
+      empty.single()
+
+      then:
+      thrown(NoSuchElementException)
+
+      cleanup:
+      if (em?.transaction?.active) em.transaction.rollback()
+      em?.close()
+
+      where:
+      backend << ['memory', 'PostgreSQL']
+   }
+
+   def "reject invalid duration before persistence and refuse internal sort properties"() {
+      given:
+      def catalog = new Catalog(null)
+
+      when:
+      catalog.create.execute(new Request('A', 'Test', 0))
+
+      then:
+      thrown(IllegalArgumentException)
+      catalog.search(null, catalog.summary).count() == 0
+
+      when:
+      sort('revision')
+
+      then:
+      thrown(IllegalArgumentException)
+   }
+
+   def "duplicate codes fail in PostgreSQL and the transaction leaves no partial writes"() {
+      given:
+      def em = factory.createEntityManager()
+      def catalog = new Catalog(em)
+      em.transaction.begin()
+
+      when:
+      2.times { catalog.create.execute(new Request('DUP', 'Label', 10)) }
+
+      then:
+      thrown(ConstraintViolationException)
+
+      when:
+      em.transaction.rollback()
+      em.clear()
+
+      then:
+      !catalog.search('DUP', catalog.summary).exists()
+
+      cleanup:
+      if (em.transaction.active) em.transaction.rollback()
+      em.close()
+   }
+
+   def "a concurrent change cannot be overwritten by a stale service revision"() {
+      given:
+      def first = factory.createEntityManager()
+      def second = factory.createEntityManager()
+      first.transaction.begin()
+      def id = new Catalog(first).create.execute(new Request('VERSION', 'Old', 30)).id()
+      first.transaction.commit()
+      second.transaction.begin()
+      def stale = second.find(Item, id)
+      first.transaction.begin()
+      first.find(Item, id).label = 'Current'
+      first.transaction.commit()
+
+      when:
+      stale.label = 'Stale'
+      second.flush()
+
+      then:
+      thrown(OptimisticLockException)
+      first.clear()
+      first.find(Item, id).label == 'Current'
+
+      cleanup:
+      if (second.transaction.active) second.transaction.rollback()
+      if (first.transaction.active) first.transaction.rollback()
+      first.transaction.begin()
+      first.createQuery("delete from CatalogItem where code = 'VERSION'").executeUpdate()
+      first.transaction.commit()
+      first.close()
+      second.close()
+   }
+}
