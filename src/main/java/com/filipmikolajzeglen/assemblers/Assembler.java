@@ -5,7 +5,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
-/** One named mapping between two non-null values. Use optional for an absent source. */
+import com.filipmikolajzeglen.values.Choice;
+import com.filipmikolajzeglen.values.Input;
+
+/** One named mapping between two non-null values. */
 @FunctionalInterface
 public interface Assembler<S, T>
 {
@@ -37,6 +40,18 @@ public interface Assembler<S, T>
    default Optional<T> optional(Optional<? extends S> source)
    {
       return source.map(this::checked);
+   }
+
+   /** Map concrete values, preserving omission and explicit null. */
+   default Input<T> input(Input<? extends S> source)
+   {
+      return source.map(value -> value == null ? null : checked(value));
+   }
+
+   /** Leave the default decision to the recipient. */
+   default Choice<T> choice(Choice<? extends S> source)
+   {
+      return source.map(value -> value == null ? null : checked(value));
    }
 
    /** Preserve source order and duplicates in an unmodifiable list. */

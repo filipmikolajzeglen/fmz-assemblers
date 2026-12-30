@@ -1,11 +1,11 @@
 # FMZ Assemblers
 
-Small, typed mappings for Java 21. `Assembler`, `StandardMapper` and `Coverage` run on the JDK alone.
+Small, typed mappings for Java 21. The only required runtime library is `fmz-values`.
 The optional `com.filipmikolajzeglen.assemblers.cqrs` package works with FMZ CQRS.
 
 ## Install locally
 
-Use Maven with `com.filipmikolajzeglen:fmz-parent:2.0.4` available. Install `fmz-cqrs-core` and
+Use Maven with `com.filipmikolajzeglen:fmz-parent:2.0.4` available. Install `fmz-values:1.0.0-SNAPSHOT`, then `fmz-cqrs-core` and
 `fmz-cqrs-persistence` at `2.0.5-SNAPSHOT` first. Run `mvn clean install` here with Docker running.
 The integration tests start PostgreSQL 16 with Testcontainers. Persistence is test-scoped.
 
@@ -47,6 +47,18 @@ Use `optional` for absence. A null result from an assembler is an error even for
 
 An assembler may depend on other assemblers. Use constructor injection or a factory bean in the application.
 Give each view a distinct type or qualifier. Keep request data and I/O out of shared mappings.
+
+## Preserve the intent of a DTO field
+
+```java
+Assembler<String, String> trim = Assembler.of(String::strip);
+var mapper = StandardMapper.builder(Options.class, Target::new)
+    .from(Options::label).convertWith(trim::input).to(Target::setLabel)
+    .from(Options::caption).convertWith(trim::choice).to(Target::setCaption)
+    .build();
+```
+
+`Assembler.input` and `Assembler.choice` preserve omitted inputs, delegated choices and explicit nulls without invoking the assembler. For a concrete input, the assembler must return a non-null result. Raw `Input.map` and `Choice.map` also invoke their function for explicit nulls. Use `optional` for a Java `Optional` result. The [compiled example](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) exercises both method references.
 
 ## Define a fluent mapper
 

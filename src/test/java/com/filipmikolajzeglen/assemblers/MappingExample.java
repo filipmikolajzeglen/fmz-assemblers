@@ -2,7 +2,6 @@ package com.filipmikolajzeglen.assemblers;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -18,6 +17,8 @@ import com.filipmikolajzeglen.cqrs.core.ResultStrategy;
 import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQuery;
 import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQueryPerformer;
 import com.filipmikolajzeglen.cqrs.persistence.database.PropertyBuilder.Getter;
+import com.filipmikolajzeglen.values.Choice;
+import com.filipmikolajzeglen.values.Input;
 import jakarta.persistence.EntityManager;
 
 /** Compiled examples ensure that Java can infer the types throughout the fluent API. */
@@ -53,6 +54,25 @@ public final class MappingExample
                .assembleElementsWith(trim).collect(Collectors.toSet()).to(View::setUnique)
             .fromSource().convertWith(r -> r.label().strip() + " (" + r.tags().size() + ")").to(View::setCaption)
             .ignore(Request::note)
+            .build();
+   }
+
+   record Options(Input<String> label, Choice<String> caption) {}
+
+   static class Target
+   {
+      Input<String> label;
+      Choice<String> caption;
+
+      public void setLabel(Input<String> label) { this.label = label; }
+      public void setCaption(Choice<String> caption) { this.caption = caption; }
+   }
+
+   static Mapper<Options, Target> options(Assembler<String, String> trim)
+   {
+      return StandardMapper.builder(Options.class, Target::new)
+            .from(Options::label).convertWith(trim::input).to(Target::setLabel)
+            .from(Options::caption).convertWith(trim::choice).to(Target::setCaption)
             .build();
    }
 
@@ -105,12 +125,12 @@ public final class MappingExample
    static final class FindServicesQuery extends AutonomousQuery<Catalog.Item>
    {
       private final boolean active;
-      private final Optional<Collection<Getter<Catalog.Item, ?>>> columns;
+      private final Input<Collection<Getter<Catalog.Item, ?>>> columns;
 
       private FindServicesQuery(boolean active, Collection<Getter<Catalog.Item, ?>> columns)
       {
          this.active = active;
-         this.columns = Optional.ofNullable(columns).map(List::copyOf);
+         this.columns = Input.omittedIfNull(columns).map(List::copyOf);
       }
 
       static FindServicesQuery of(boolean active)
