@@ -11,6 +11,12 @@ public interface Assembler<S, T>
 {
    T assemble(S source);
 
+   /** Ordering keys are preserved unless the result assembler declares a translation. */
+   default OrderingMapper orderingMapper()
+   {
+      return OrderingMapper.empty();
+   }
+
    static <S, T> Assembler<S, T> of(Function<? super S, ? extends T> mapping)
    {
       Objects.requireNonNull(mapping, "mapping");

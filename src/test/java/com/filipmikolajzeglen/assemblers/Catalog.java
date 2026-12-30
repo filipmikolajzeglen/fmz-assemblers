@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.filipmikolajzeglen.assemblers.cqrs.CommandAdapter;
-import com.filipmikolajzeglen.assemblers.cqrs.Projection;
+import com.filipmikolajzeglen.assemblers.cqrs.QueryAssembler;
 import com.filipmikolajzeglen.cqrs.core.Command;
 import com.filipmikolajzeglen.cqrs.core.CommandHandler;
 import com.filipmikolajzeglen.cqrs.core.Dispatcher;
@@ -52,10 +52,16 @@ final class Catalog
       @Column(unique = true, nullable = false) String code;
       String label;
       int minutes;
+      boolean active = true;
+
+      public boolean isActive() { return active; }
+      public String getLabel() { return label; }
+      public int getMinutes() { return minutes; }
+      public String getCode() { return code; }
 
       protected Item() {}
 
-      Item(Add command)
+      Item(AddCommand command)
       {
          code = command.code;
          label = command.label;
@@ -63,13 +69,13 @@ final class Catalog
       }
    }
 
-   static final class Add extends Command<Item>
+   static final class AddCommand extends Command<Item>
    {
       final String code;
       final String label;
       final Minutes duration;
 
-      Add(String code, String label, Minutes duration)
+      AddCommand(String code, String label, Minutes duration)
       {
          this.code = code;
          this.label = label;
@@ -77,11 +83,11 @@ final class Catalog
       }
    }
 
-   static final class Find extends Query<Item>
+   static final class FindQuery extends Query<Item>
    {
       final String code;
 
-      Find(String code)
+      FindQuery(String code)
       {
          this.code = code;
       }
@@ -89,7 +95,8 @@ final class Catalog
 
    private final List<Item> rows = new ArrayList<>();
    private final EntityManager em;
-   private final Dispatcher dispatcher;
+   final Dispatcher dispatcher;
+   final List<Long> mappedSummaries = new ArrayList<>();
    final CommandAdapter<Request, Item, Created> create;
    final Assembler<Item, Summary> summary = Assembler.of(item -> new Summary(item.itemId, item.label));
    final Assembler<Item, Detail> detail = Assembler.of(item -> new Detail(summary.assemble(item), item.minutes));
@@ -97,33 +104,71 @@ final class Catalog
    Catalog(EntityManager em)
    {
       this.em = em;
-      dispatcher = new DispatcherRegistry(List.of(new AddHandler()),
-            List.of(em == null ? new FindHandler() : new DatabaseQueryHandler<Item>(em)));
-      Assembler<Request, Add> input = Assembler.of(r -> new Add(r.code(), r.label(), new Minutes(r.minutes())));
+      QueryHandler<?, ?> find = em == null ? new FindQueryHandler() : new DatabaseQueryHandler<Item>(em);
+      dispatcher = new DispatcherRegistry(List.of(new AddCommandHandler()), List.of(find,
+            new SummaryQueryAssembler(), new DetailQueryAssembler()));
+      Assembler<Request, AddCommand> input = Assembler.of(r -> new AddCommand(r.code(), r.label(), new Minutes(r.minutes())));
       create = new CommandAdapter<>(dispatcher, input, Assembler.of(item -> new Created(item.itemId)));
    }
 
-   <T> Projection<Item, T> search(String code, Assembler<Item, T> view)
+   static final class SummaryQueryDTO extends Query<Summary>
    {
-      Query<Item> query = em == null ? new Find(code)
-            : DatabaseQuery.builder(Item.class).<String>property("code").equalToIfPresent(Optional.ofNullable(code)).build();
-      return new Projection<>(dispatcher, query, view);
-   }
+      final String code;
 
-   static Order sort(String key)
-   {
-      return switch (key)
+      SummaryQueryDTO(String code)
       {
-         case "name" -> new Order("label", Order.Direction.ASC);
-         case "newest" -> new Order("itemId", Order.Direction.DESC);
-         default -> throw new IllegalArgumentException("Unknown sort key: " + key);
-      };
+         this.code = code;
+      }
    }
 
-   private final class AddHandler implements CommandHandler<Add, Item>
+   static final class DetailQueryDTO extends Query<Detail>
+   {
+      final String code;
+
+      DetailQueryDTO(String code)
+      {
+         this.code = code;
+      }
+   }
+
+   private Query<Item> search(String code)
+   {
+      return em == null ? new FindQuery(code)
+            : DatabaseQuery.builder(Item.class).property(Item::getCode).equalToIfPresent(Optional.ofNullable(code)).build();
+   }
+
+   private final class SummaryQueryAssembler implements QueryAssembler<SummaryQueryDTO, Item, Summary>
+   {
+      private final Assembler<Item, Summary> output = new Assembler<>()
+      {
+         @Override
+         public Summary assemble(Item item)
+         {
+            mappedSummaries.add(item.itemId);
+            return summary.assemble(item);
+         }
+
+         @Override
+         public OrderingMapper orderingMapper()
+         {
+            return OrderingMapper.empty().withMapping("name", "label").withMapping("newest", "itemId").asStrict();
+         }
+      };
+
+      @Override public Query<Item> assemble(SummaryQueryDTO query) { return search(query.code); }
+      @Override public Assembler<Item, Summary> resultAssembler() { return output; }
+   }
+
+   private final class DetailQueryAssembler implements QueryAssembler<DetailQueryDTO, Item, Detail>
+   {
+      @Override public Query<Item> assemble(DetailQueryDTO query) { return search(query.code); }
+      @Override public Assembler<Item, Detail> resultAssembler() { return detail; }
+   }
+
+   private final class AddCommandHandler implements CommandHandler<AddCommand, Item>
    {
       @Override
-      public Item handle(Add command)
+      public Item handle(AddCommand command)
       {
          Item item = new Item(command);
          if (em == null)
@@ -144,10 +189,10 @@ final class Catalog
       }
    }
 
-   private final class FindHandler implements QueryHandler<Find, Item>
+   private final class FindQueryHandler implements QueryHandler<FindQuery, Item>
    {
       @Override
-      public <R> R handle(Find query, ResultStrategy<Item, R> strategy)
+      public <R> R handle(FindQuery query, ResultStrategy<Item, R> strategy)
       {
          Comparator<Item> comparator = (a, b) -> 0;
          if (strategy instanceof OrderedResultStrategy<?, ?> ordered)

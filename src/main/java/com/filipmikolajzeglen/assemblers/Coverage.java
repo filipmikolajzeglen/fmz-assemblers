@@ -22,19 +22,28 @@ public final class Coverage
       }
       var names = Arrays.stream(source.getRecordComponents())
             .map(RecordComponent::getName).collect(Collectors.toSet());
-      var declared = new TreeSet<>(used);
       ignored.forEach((name, reason) -> {
-         if (reason == null || reason.isBlank() || !declared.add(name))
+         if (reason == null || reason.isBlank())
          {
             throw new IllegalStateException("Invalid exclusion for " + source.getName() + "." + name);
          }
       });
-      var missing = new TreeSet<>(names);
+      verifyFields(source, names, used, ignored.keySet());
+   }
+
+   static void verifyFields(Class<?> type, Set<String> fields, Set<String> used, Set<String> ignored)
+   {
+      var overlap = new TreeSet<>(used);
+      overlap.retainAll(ignored);
+      var declared = new TreeSet<>(used);
+      declared.addAll(ignored);
+      var missing = new TreeSet<>(fields);
       missing.removeAll(declared);
-      declared.removeAll(names);
-      if (!missing.isEmpty() || !declared.isEmpty())
+      declared.removeAll(fields);
+      if (!missing.isEmpty() || !declared.isEmpty() || !overlap.isEmpty())
       {
-         throw new IllegalStateException(source.getName() + " missing=" + missing + " stale=" + declared);
+         throw new IllegalStateException(type.getName() + " missing=" + missing + " stale=" + declared
+               + " usedAndIgnored=" + overlap);
       }
    }
 }

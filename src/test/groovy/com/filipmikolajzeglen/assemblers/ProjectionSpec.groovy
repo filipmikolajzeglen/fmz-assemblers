@@ -1,5 +1,7 @@
 package com.filipmikolajzeglen.assemblers
 
+import com.filipmikolajzeglen.cqrs.core.Order
+import com.filipmikolajzeglen.cqrs.core.ResultStrategy
 import jakarta.persistence.OptimisticLockException
 import org.hibernate.SessionFactory
 import org.hibernate.cfg.Configuration
@@ -41,33 +43,29 @@ class ProjectionSpec extends Specification {
          catalog.create.execute(new Request("S$index", label, 30)).id()
       }
       em?.clear()
-      def mapped = []
-      def many = catalog.search(null, Assembler.of { item ->
-         mapped << item.itemId
-         catalog.summary.assemble(item)
-      })
-      def one = catalog.search('S2', catalog.detail)
-      def empty = catalog.search('missing', catalog.summary)
-      def byName = sort('name')
-      def newest = sort('newest')
+      def dispatcher = catalog.dispatcher
+      def mapped = catalog.mappedSummaries
+      def many = new SummaryQueryDTO(null)
+      def one = new DetailQueryDTO('S2')
+      def empty = new SummaryQueryDTO('missing')
       def stats = factory.statistics
       stats.clear()
 
       expect:
-      many.count() == 4L
-      many.exists()
-      !empty.exists()
+      dispatcher.perform(many, ResultStrategy.count()) == 4L
+      dispatcher.perform(many, ResultStrategy.exist())
+      !dispatcher.perform(empty, ResultStrategy.exist())
       mapped.empty
       !em || stats.prepareStatementCount == 3
       !em || stats.entityLoadCount == 0
-      one.single() == new Detail(new Summary(ids[2], 'B'), 30)
-      one.optional().get() == one.single()
-      empty.optional().isEmpty()
-      empty.first().isEmpty()
+      dispatcher.perform(one, ResultStrategy.single()) == new Detail(new Summary(ids[2], 'B'), 30)
+      dispatcher.perform(one, ResultStrategy.optional()).get() == dispatcher.perform(one, ResultStrategy.single())
+      dispatcher.perform(empty, ResultStrategy.optional()).isEmpty()
+      dispatcher.perform(empty, ResultStrategy.first()).isEmpty()
 
       when:
       stats.clear()
-      def page = many.paged(1, 2, byName)
+      def page = dispatcher.perform(many, ResultStrategy.paged(1, 2).orderedByAsc('name'))
 
       then:
       page.content*.id() == ids[2, 0]
@@ -78,25 +76,25 @@ class ProjectionSpec extends Specification {
       when:
       stats.clear()
       mapped.clear()
-      def slice = many.sliced(1, 2, byName)
+      def slice = dispatcher.perform(many, ResultStrategy.sliced(1, 2).orderedByAsc('name'))
 
       then:
       slice.content*.id() == ids[3, 2]
       [slice.offset, slice.limit, slice.hasNext] == [1, 2, true]
       mapped == ids[3, 2]
       !em || stats.prepareStatementCount == 1
-      !many.sliced(2, 2, byName).hasNext
-      many.paged(5, 2).content.empty
-      many.first(byName).get().id() == ids[1]
-      many.first(byName, newest).get().id() == ids[3]
-      many.all(byName)*.id() == ids[1, 3, 2, 0]
-      many.all()*.id() == ids
+      !dispatcher.perform(many, ResultStrategy.sliced(2, 2).orderedByAsc('name')).hasNext
+      dispatcher.perform(many, ResultStrategy.paged(5, 2)).content.empty
+      dispatcher.perform(many, ResultStrategy.first().orderedByAsc('name')).get().id() == ids[1]
+      dispatcher.perform(many, ResultStrategy.first().orderedByAsc('name').orderedByDesc('newest')).get().id() == ids[3]
+      dispatcher.perform(many, ResultStrategy.all().orderedByAsc('name'))*.id() == ids[1, 3, 2, 0]
+      dispatcher.perform(many, ResultStrategy.all())*.id() == ids
 
       when:
       mapped.clear()
       em?.clear()
       stats.clear()
-      many.optional()
+      dispatcher.perform(many, ResultStrategy.optional())
 
       then:
       thrown(IllegalStateException)
@@ -106,7 +104,7 @@ class ProjectionSpec extends Specification {
       when:
       em?.clear()
       stats.clear()
-      many.single()
+      dispatcher.perform(many, ResultStrategy.single())
 
       then:
       thrown(IllegalStateException)
@@ -114,7 +112,7 @@ class ProjectionSpec extends Specification {
       !em || stats.entityLoadCount == 2
 
       when:
-      empty.single()
+      dispatcher.perform(empty, ResultStrategy.single())
 
       then:
       thrown(NoSuchElementException)
@@ -136,10 +134,10 @@ class ProjectionSpec extends Specification {
 
       then:
       thrown(IllegalArgumentException)
-      catalog.search(null, catalog.summary).count() == 0
+      catalog.dispatcher.perform(new SummaryQueryDTO(null), ResultStrategy.count()) == 0
 
       when:
-      sort('revision')
+      catalog.dispatcher.perform(new SummaryQueryDTO(null), ResultStrategy.all().orderedByAsc('revision'))
 
       then:
       thrown(IllegalArgumentException)
@@ -162,7 +160,7 @@ class ProjectionSpec extends Specification {
       em.clear()
 
       then:
-      !catalog.search('DUP', catalog.summary).exists()
+      !catalog.dispatcher.perform(new SummaryQueryDTO('DUP'), ResultStrategy.exist())
 
       cleanup:
       if (em.transaction.active) em.transaction.rollback()
@@ -199,5 +197,86 @@ class ProjectionSpec extends Specification {
       first.transaction.commit()
       first.close()
       second.close()
+   }
+
+   def "map a two-column entity query to a typed DTO page with the ordinary dispatcher"() {
+      given:
+      def em = factory.createEntityManager()
+      em.transaction.begin()
+      def catalog = new Catalog(em)
+      catalog.create.execute(new Request('SLIM', 'Consultation', 45))
+      catalog.create.execute(new Request('SECOND', 'Assessment', 20))
+      def disabled = catalog.create.execute(new Request('INACTIVE', 'Disabled', 15))
+      em.find(Item, disabled.id()).active = false
+      em.flush()
+      def example = new MappingExample(em)
+      em.clear()
+      factory.statistics.clear()
+
+      when: 'internal users receive the partial entity and use the query default sort'
+      def internal = MappingExample.FindServicesQuery.of(true)
+      def rows = example.dispatcher.perform(internal, ResultStrategy.all())
+
+      then:
+      rows*.label == ['Assessment', 'Consultation']
+      rows*.minutes == [20, 45]
+      rows.every { it instanceof Item && it.itemId == null && it.code == null && !em.contains(it) }
+      factory.statistics.prepareStatementCount == 1
+      factory.statistics.entityLoadCount == 0
+
+      when: 'the public request maps both input and output'
+      factory.statistics.clear()
+      def page = example.project()
+      def view = page.content.first()
+
+      then:
+      page.totalElements == 2L
+      page.size == 20
+      view.title == 'Consultation'
+      view.duration.value() == 45
+      factory.statistics.prepareStatementCount == 2
+      factory.statistics.entityLoadCount == 0
+
+      when:
+      factory.statistics.clear()
+      def query = new MappingExample.FindServicesQueryDTO(true)
+      def strategy = ResultStrategy.sliced(0, 1).orderedBy('title', Order.Direction.ASC)
+      def slice = example.dispatcher.perform(query, strategy)
+
+      then:
+      slice.content*.title == ['Assessment']
+      slice.hasNext
+      factory.statistics.prepareStatementCount == 1
+      factory.statistics.entityLoadCount == 0
+
+      when:
+      factory.statistics.clear()
+      def byDuration = example.dispatcher.perform(query, ResultStrategy.all().orderedByDesc('duration'))
+
+      then:
+      byDuration*.title == ['Consultation', 'Assessment']
+      byDuration*.duration*.value() == [45, 20]
+      factory.statistics.prepareStatementCount == 1
+      factory.statistics.entityLoadCount == 0
+
+      when: 'the input assembler passes false through to the internal filter'
+      def inactive = new MappingExample.FindServicesQueryDTO(false)
+
+      then:
+      example.dispatcher.perform(inactive, ResultStrategy.single()).title == 'Disabled'
+      example.dispatcher.perform(inactive, ResultStrategy.count()) == 1L
+      example.dispatcher.perform(inactive, ResultStrategy.exist())
+
+      when:
+      factory.statistics.clear()
+      example.dispatcher.perform(query, ResultStrategy.all().orderedByAsc('code'))
+
+      then:
+      thrown(IllegalArgumentException)
+      factory.statistics.prepareStatementCount == 0
+
+      cleanup:
+      if (em.transaction.active) em.transaction.rollback()
+      em.close()
    }
 }
