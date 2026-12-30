@@ -88,13 +88,14 @@ mapper.fill(existingDto, request);
   Keep shared converters stateless. A built mapper snapshots its steps.
 
 See [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) for
-compiled mappings, conditional updates and a two-column JPA projection mapped into a DTO.
+compiled mappings, conditional updates and optional JPA columns. The internal query loads the full
+entity by default. The input assembler supplies the two getters needed by the public view.
 
 ## Call an autonomous query directly or through a DTO
 
 Internal callers can use `dispatcher.perform(MyEntityQuery.of(true), ResultStrategy.all())`.
 The autonomous query holds its filters and calls `context.perform(databaseQuery, strategy)`.
-It needs no application handler. A separate public request declares the DTO the client receives.
+It needs no separate performer. A separate public request declares the DTO the client receives.
 
 ```java
 public record MyEntityDTO(String label, int minutes) {}
@@ -114,7 +115,7 @@ public final class MyEntityQueryDTO extends Query<MyEntityDTO> {
 
 Register the following two components. Spring uses `@Component`. In Micronaut use `@Singleton`.
 The record component supplies `resultAssembler()`. The input assembler is also the public query
-handler, so no additional handler bean, XML or dispatcher injection is required.
+performer, so no additional bean, XML or dispatcher injection is required.
 
 ```java
 @Component
@@ -141,8 +142,8 @@ List<MyEntityDTO> results = dispatcher.perform(new MyEntityQueryDTO(true), Resul
 
 The public and internal calls both traverse the current interceptors. The result strategy keeps its
 cardinality and paging metadata. Single results use `assemble`, batches use `list`, and `count` and
-`exist` skip result mapping. For a manual registry add the input assembler to the query handlers.
-Register a single binding per public DTO. The autonomous query stays outside the handler list.
+`exist` skip result mapping. For a manual registry add the input assembler to the query performers.
+Register a single binding per public DTO. The autonomous query stays outside the list of performers.
 
 Use a concrete result assembler or inject a factory-produced `Assembler<MyEntity, MyEntityDTO>`.
 For mutable DTOs a factory can return `StandardMapper.builder(...).build()`. With a partial entity,
@@ -176,7 +177,7 @@ with just the `assemble` method. It executes the internal command once and disca
 
 ### Existing integrations
 
-`AssemblingQueryHandler` supports existing explicit registrations. Use either an explicit handler
+`AssemblingQueryPerformer` supports existing explicit registrations. Use either an explicit performer
 or a `QueryAssembler` for a given public query. `CommandAdapter` remains available for requests
 outside the CQRS command hierarchy. Its result mapping runs after the internal command returns.
 Use `dispatcher.perform(query, strategy)` for every public query, including paged and sliced results.
@@ -196,11 +197,11 @@ It cannot prove which accessors the function calls. Test the actual DTO values t
 - [CommandAssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/CommandAssemblerSpec.groovy)
   covers nested command execution, void responses and mapping failures.
 
-- [AssemblingQueryHandlerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryHandlerSpec.groovy)
+- [AssemblingQueryPerformerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryPerformerSpec.groovy)
   covers both dispatcher calls, sorting, batch conversion and scalar strategies.
 
 - [Catalog.java](src/test/java/com/filipmikolajzeglen/assemblers/Catalog.java) wires typed commands,
-  value objects, summary and detail views with both in-memory and JPA handlers.
+  value objects, summary and detail views with both in-memory and JPA implementations.
 - [ProjectionSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/ProjectionSpec.groovy) exercises
   all eight result strategies, SQL statement counts, ordering, rollback and optimistic locking.
 - [AssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblerSpec.groovy) covers

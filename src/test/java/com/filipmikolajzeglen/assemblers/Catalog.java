@@ -9,16 +9,16 @@ import java.util.Optional;
 import com.filipmikolajzeglen.assemblers.cqrs.CommandAdapter;
 import com.filipmikolajzeglen.assemblers.cqrs.QueryAssembler;
 import com.filipmikolajzeglen.cqrs.core.Command;
-import com.filipmikolajzeglen.cqrs.core.CommandHandler;
+import com.filipmikolajzeglen.cqrs.core.CommandExecutor;
 import com.filipmikolajzeglen.cqrs.core.Dispatcher;
 import com.filipmikolajzeglen.cqrs.core.DispatcherRegistry;
 import com.filipmikolajzeglen.cqrs.core.Order;
 import com.filipmikolajzeglen.cqrs.core.OrderedResultStrategy;
 import com.filipmikolajzeglen.cqrs.core.Query;
-import com.filipmikolajzeglen.cqrs.core.QueryHandler;
+import com.filipmikolajzeglen.cqrs.core.QueryPerformer;
 import com.filipmikolajzeglen.cqrs.core.ResultStrategy;
 import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQuery;
-import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQueryHandler;
+import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQueryPerformer;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
@@ -26,7 +26,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.Version;
 
-/** The same application contract with in-memory and JPA handlers. */
+/** The same application contract with in-memory and JPA implementations. */
 final class Catalog
 {
    record Request(String code, String label, int minutes) {}
@@ -104,8 +104,8 @@ final class Catalog
    Catalog(EntityManager em)
    {
       this.em = em;
-      QueryHandler<?, ?> find = em == null ? new FindQueryHandler() : new DatabaseQueryHandler<Item>(em);
-      dispatcher = new DispatcherRegistry(List.of(new AddCommandHandler()), List.of(find,
+      QueryPerformer<?, ?> find = em == null ? new FindQueryPerformer() : new DatabaseQueryPerformer<Item>(em);
+      dispatcher = new DispatcherRegistry(List.of(new AddCommandExecutor()), List.of(find,
             new SummaryQueryAssembler(), new DetailQueryAssembler()));
       Assembler<Request, AddCommand> input = Assembler.of(r -> new AddCommand(r.code(), r.label(), new Minutes(r.minutes())));
       create = new CommandAdapter<>(dispatcher, input, Assembler.of(item -> new Created(item.itemId)));
@@ -165,10 +165,10 @@ final class Catalog
       @Override public Assembler<Item, Detail> resultAssembler() { return detail; }
    }
 
-   private final class AddCommandHandler implements CommandHandler<AddCommand, Item>
+   private final class AddCommandExecutor implements CommandExecutor<AddCommand, Item>
    {
       @Override
-      public Item handle(AddCommand command)
+      public Item execute(AddCommand command)
       {
          Item item = new Item(command);
          if (em == null)
@@ -189,10 +189,10 @@ final class Catalog
       }
    }
 
-   private final class FindQueryHandler implements QueryHandler<FindQuery, Item>
+   private final class FindQueryPerformer implements QueryPerformer<FindQuery, Item>
    {
       @Override
-      public <R> R handle(FindQuery query, ResultStrategy<Item, R> strategy)
+      public <R> R perform(FindQuery query, ResultStrategy<Item, R> strategy)
       {
          Comparator<Item> comparator = (a, b) -> 0;
          if (strategy instanceof OrderedResultStrategy<?, ?> ordered)

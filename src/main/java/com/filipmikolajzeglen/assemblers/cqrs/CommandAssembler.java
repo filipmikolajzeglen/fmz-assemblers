@@ -5,15 +5,15 @@ import java.util.Objects;
 import com.filipmikolajzeglen.assemblers.Assembler;
 import com.filipmikolajzeglen.cqrs.core.AutonomousCommandContext;
 import com.filipmikolajzeglen.cqrs.core.Command;
-import com.filipmikolajzeglen.cqrs.core.DelegatingCommandHandler;
+import com.filipmikolajzeglen.cqrs.core.DelegatingCommandExecutor;
 
 /** Assemble the public command C, execute its internal command, and map the result in the outer invocation. */
-public interface CommandAssembler<C extends Command<O>, I, O> extends Assembler<C, Command<I>>, DelegatingCommandHandler<C, O>
+public interface CommandAssembler<C extends Command<O>, I, O> extends Assembler<C, Command<I>>, DelegatingCommandExecutor<C, O>
 {
    Assembler<I, O> resultAssembler();
 
    @Override
-   default O handle(AutonomousCommandContext context, C command)
+   default O execute(AutonomousCommandContext context, C command)
    {
       Command<I> internal = Objects.requireNonNull(assemble(command), "internal command");
       if (command.getClass().isInstance(internal))

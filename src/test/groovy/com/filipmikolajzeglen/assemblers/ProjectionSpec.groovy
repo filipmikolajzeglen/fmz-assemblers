@@ -213,8 +213,17 @@ class ProjectionSpec extends Specification {
       em.clear()
       factory.statistics.clear()
 
-      when: 'internal users receive the partial entity and use the query default sort'
-      def internal = MappingExample.FindServicesQuery.of(true)
+      when: 'an internal query without columns returns managed entities'
+      def full = example.dispatcher.perform(MappingExample.FindServicesQuery.of(true), ResultStrategy.all())
+
+      then:
+      full*.code == ['SECOND', 'SLIM']
+      full.every { em.contains(it) }
+
+      when: 'the input assembler selects only the two fields used by the view'
+      em.clear()
+      factory.statistics.clear()
+      def internal = example.assembler.assemble(new MappingExample.FindServicesQueryDTO(true))
       def rows = example.dispatcher.perform(internal, ResultStrategy.all())
 
       then:

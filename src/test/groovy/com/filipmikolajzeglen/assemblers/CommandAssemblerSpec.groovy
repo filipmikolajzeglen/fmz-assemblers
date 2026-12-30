@@ -36,7 +36,7 @@ class CommandAssemblerSpec extends Specification {
 
    private final List log = []
 
-   private Dispatcher registry(CommandHandler handler) {
+   private Dispatcher registry(CommandExecutor executor) {
       def trace = { cmd, next ->
          log << cmd.class.simpleName
          try {
@@ -45,13 +45,13 @@ class CommandAssemblerSpec extends Specification {
             log << '-' + cmd.class.simpleName
          }
       } as CommandInterceptor
-      return new DispatcherDecorator(new DispatcherRegistry([handler], []), [trace], [])
+      return new DispatcherDecorator(new DispatcherRegistry([executor], []), [trace], [])
    }
 
    def "execute the assembled command once and map its result before leaving the public command interceptor"() {
       given:
       def assembler = new AddCommandAssembler(Assembler.of { n -> log << 'map'; 'id-' + n })
-      def dispatcher = registry(explicit ? HandlerRegistration.command(AddCommandDTO, assembler) : assembler)
+      def dispatcher = registry(explicit ? OperationRegistration.command(AddCommandDTO, assembler) : assembler)
 
       expect:
       dispatcher.execute(new AddCommandDTO(value: 41)) == 'id-42'

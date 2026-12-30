@@ -1,6 +1,8 @@
 package com.filipmikolajzeglen.assemblers;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -14,7 +16,8 @@ import com.filipmikolajzeglen.cqrs.core.PagedResult;
 import com.filipmikolajzeglen.cqrs.core.Query;
 import com.filipmikolajzeglen.cqrs.core.ResultStrategy;
 import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQuery;
-import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQueryHandler;
+import com.filipmikolajzeglen.cqrs.persistence.database.DatabaseQueryPerformer;
+import com.filipmikolajzeglen.cqrs.persistence.database.PropertyBuilder.Getter;
 import jakarta.persistence.EntityManager;
 
 /** Compiled examples ensure that Java can infer the types throughout the fluent API. */
@@ -98,30 +101,28 @@ public final class MappingExample
             .build().assemble(new Bean()).title;
    }
 
-   /** Internal callers can use this query without any application handler or assembler. */
+   /** Internal callers can use this query without a separate performer or assembler. */
    static final class FindServicesQuery extends AutonomousQuery<Catalog.Item>
    {
       private final boolean active;
+      private final Optional<Collection<Getter<Catalog.Item, ?>>> columns;
 
-      private FindServicesQuery(boolean active)
+      private FindServicesQuery(boolean active, Collection<Getter<Catalog.Item, ?>> columns)
       {
          this.active = active;
+         this.columns = Optional.ofNullable(columns).map(List::copyOf);
       }
 
       static FindServicesQuery of(boolean active)
       {
-         return new FindServicesQuery(active);
-      }
-
-      private static DatabaseQuery.Builder<Catalog.Item> services()
-      {
-         return DatabaseQuery.builder(Catalog.Item.class).select(Catalog.Item::getLabel, Catalog.Item::getMinutes);
+         return new FindServicesQuery(active, null);
       }
 
       @Override
       protected <R> R perform(AutonomousQueryContext context, ResultStrategy<Catalog.Item, R> resultStrategy)
       {
-         var query = services()
+         var query = DatabaseQuery.builder(Catalog.Item.class)
+               .optionally().columns(columns)
                .property(Catalog.Item::isActive).equalTo(active)
                .orderBy(Catalog.Item::getLabel, Order.Direction.ASC)
                .build();
@@ -145,7 +146,7 @@ public final class MappingExample
       @Override
       public FindServicesQuery assemble(FindServicesQueryDTO request)
       {
-         return FindServicesQuery.of(request.active);
+         return new FindServicesQuery(request.active, List.of(Catalog.Item::getLabel, Catalog.Item::getMinutes));
       }
    }
 
@@ -154,18 +155,18 @@ public final class MappingExample
       ServiceViewAssembler()
       {
          super(builder(Catalog.Item.class, View.class)
-               .selectedFields(FindServicesQuery.services().build().getSelectedProperties())
+               .ignore("itemId").ignore("revision").ignore(Catalog.Item::getCode).ignore(Catalog.Item::isActive)
                .from(Catalog.Item::getLabel).sortableAs("title").to(View::setTitle)
                .from(Catalog.Item::getMinutes).sortableAs("duration").convertWith(Catalog.Minutes::new).to(View::setDuration));
       }
    }
 
+   final FindServicesQueryAssembler assembler = new FindServicesQueryAssembler(new ServiceViewAssembler());
    final Dispatcher dispatcher;
 
    MappingExample(EntityManager em)
    {
-      var assembler = new FindServicesQueryAssembler(new ServiceViewAssembler());
-      dispatcher = new DispatcherRegistry(List.of(), List.of(new DatabaseQueryHandler<>(em), assembler));
+      dispatcher = new DispatcherRegistry(List.of(), List.of(new DatabaseQueryPerformer<>(em), assembler));
    }
 
    PagedResult<View> project()

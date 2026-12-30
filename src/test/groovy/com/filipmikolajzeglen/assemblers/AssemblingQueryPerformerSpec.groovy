@@ -1,11 +1,11 @@
 package com.filipmikolajzeglen.assemblers
 
-import com.filipmikolajzeglen.assemblers.cqrs.AssemblingQueryHandler
+import com.filipmikolajzeglen.assemblers.cqrs.AssemblingQueryPerformer
 import com.filipmikolajzeglen.assemblers.cqrs.QueryAssembler
 import com.filipmikolajzeglen.cqrs.core.*
 import spock.lang.Specification
 
-class AssemblingQueryHandlerSpec extends Specification {
+class AssemblingQueryPerformerSpec extends Specification {
 
    static class FindQuery extends Query<String> {
       List<Integer> values
@@ -51,13 +51,13 @@ class AssemblingQueryHandlerSpec extends Specification {
    private Dispatcher dispatcher
 
    void setup() {
-      def handler = new FindQueryAssembler(labels)
+      def performer = new FindQueryAssembler(labels)
       def trace = { query, strategy, next ->
          def order = strategy instanceof OrderedResultStrategy ? strategy.orders : []
          requests << [query.class, order*.property, order*.direction]
          return next.invoke(strategy)
       } as QueryInterceptor
-      dispatcher = new DispatcherDecorator(new DispatcherRegistry([], [handler]), [], [trace])
+      dispatcher = new DispatcherDecorator(new DispatcherRegistry([], [performer]), [], [trace])
    }
 
    def "dispatch both queries through interceptors and translate ordering only for the internal query"() {
@@ -126,11 +126,11 @@ class AssemblingQueryHandlerSpec extends Specification {
       strategy << [ResultStrategy.single(), ResultStrategy.optional()]
    }
 
-   def "explicit registrations using the older handler still work"() {
+   def "explicit registrations using the older performer still work"() {
       given:
       def queries = { FindQuery q -> new InternalQuery(values: q.values) } as Assembler
-      def handler = HandlerRegistration.query(FindQuery, new AssemblingQueryHandler(queries, labels))
-      def registry = new DispatcherRegistry([], [handler])
+      def performer = OperationRegistration.query(FindQuery, new AssemblingQueryPerformer(queries, labels))
+      def registry = new DispatcherRegistry([], [performer])
 
       expect:
       registry.perform(new FindQuery(values: [7]), ResultStrategy.single()) == 'v7'
