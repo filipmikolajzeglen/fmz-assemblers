@@ -127,6 +127,10 @@ Wywołaj `dispatcher.execute(request)`. Assembler wejścia jest executorem publi
 
 `nullSafe()` może zapisać null. Aby zachować dotychczasową wartość przy pominięciu argumentu, użyj `conditional(...)` i `endConditional()`. Kroki wykonują się kolejno, więc umieść `check(predicate)` przed setterami. Dla wartości wyliczanych `fromSource()` i `fromUnhandled(reader)` nie oznaczają pól jako obsłużonych. Jeśli nie możesz użyć referencji do metody, wskaż nazwę wprost przez `from("label", reader)`. Dla rekordów sprawdź pokrycie pól przez `Coverage.verify` i osobno zweryfikuj wartości wyniku.
 
+## Kiedy assembler może uruchomić komendę?
+
+Gdy FMZ wykonuje publiczne zapytanie, zarówno mapowanie wejścia przez `QueryAssembler`, jak i synchroniczne mapowanie wyniku odbywają się w ramach tego zapytania. Wywołanie `dispatcher.execute(...)` w którymkolwiek z tych miejsc powoduje `CommandInQueryException`, również przy wstrzykniętym dispatcherze. Zapis umieść w komendzie. Jeśli komenda musi najpierw odczytać dane, zleć zapis po powrocie z `perform(...)`.
+
 ## Więcej przykładów
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.

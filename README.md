@@ -127,6 +127,10 @@ Call `dispatcher.execute(request)`. The input assembler is the executor of the p
 
 `nullSafe()` can write null. To keep the current value when an input is absent, use `conditional(...)` and `endConditional()`. Steps run in order, so put `check(predicate)` before setters. For derived values, `fromSource()` and `fromUnhandled(reader)` do not claim field coverage. If a method reference is unavailable, supply the field name explicitly with `from("label", reader)`. For immutable records, test the mapping with `Coverage.verify` and assert the resulting values separately.
 
+## Where can an assembler run a command?
+
+When FMZ dispatches a public query, both `QueryAssembler` input mapping and synchronous result mapping run inside that query. Calling `dispatcher.execute(...)` from either step raises `CommandInQueryException`, even with an injected dispatcher. Put writes in a command. If the command needs to read first, wait for `perform(...)` to return before dispatching the write.
+
 ## More examples
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.
