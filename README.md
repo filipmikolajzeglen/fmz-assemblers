@@ -127,6 +127,21 @@ Call `dispatcher.execute(request)`. The input assembler is the executor of the p
 
 `nullSafe()` can write null. To keep the current value when an input is absent, use `conditional(...)` and `endConditional()`. Steps run in order, so put `check(predicate)` before setters. For derived values, `fromSource()` and `fromUnhandled(reader)` do not claim field coverage. If a method reference is unavailable, supply the field name explicitly with `from("label", reader)`. For immutable records, test the mapping with `Coverage.verify` and assert the resulting values separately.
 
+## Execution context
+
+Bind metadata before dispatch. `CommandAssembler` and `QueryAssembler` share the scope with the internal operation and the result mapper. Inject `ExecutionContextProvider` and read `current()` at mapping time. Here `CORRELATION_ID` is a `ContextKey<UUID>` from FMZ Core.
+
+```java
+var execution = ExecutionContext.empty().with(CORRELATION_ID, requestId);
+var saved = dispatcher.withContext(execution).execute(createDTO);
+var rows = dispatcher.withContext(execution).perform(queryDTO, ResultStrategy.all());
+var mapped = adapter.withContext(execution).execute(source);
+```
+
+`CommandAdapter.withContext` includes input and output mapping in the same scope, even though both happen outside the dispatcher's transaction. It returns a new adapter. Its original scope is restored if mapping throws. Metadata never permits a write from a query.
+
+[AssemblerContextSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblerContextSpec.groovy)
+
 ## Where can an assembler run a command?
 
 When FMZ dispatches a public query, both `QueryAssembler` input mapping and synchronous result mapping run inside that query. Calling `dispatcher.execute(...)` from either step raises `CommandInQueryException`, even with an injected dispatcher. Put writes in a command. If the command needs to read first, wait for `perform(...)` to return before dispatching the write.

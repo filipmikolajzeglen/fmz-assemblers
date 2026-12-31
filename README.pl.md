@@ -127,6 +127,21 @@ Wywołaj `dispatcher.execute(request)`. Assembler wejścia jest executorem publi
 
 `nullSafe()` może zapisać null. Aby zachować dotychczasową wartość przy pominięciu argumentu, użyj `conditional(...)` i `endConditional()`. Kroki wykonują się kolejno, więc umieść `check(predicate)` przed setterami. Dla wartości wyliczanych `fromSource()` i `fromUnhandled(reader)` nie oznaczają pól jako obsłużonych. Jeśli nie możesz użyć referencji do metody, wskaż nazwę wprost przez `from("label", reader)`. Dla rekordów sprawdź pokrycie pól przez `Coverage.verify` i osobno zweryfikuj wartości wyniku.
 
+## Kontekst wykonania
+
+Ustaw metadane przed wywołaniem dispatchera. `CommandAssembler` i `QueryAssembler` współdzielą zakres z operacją wewnętrzną i assemblerem wyniku. Wstrzyknij `ExecutionContextProvider` i odczytuj `current()` w czasie mapowania. W przykładzie `CORRELATION_ID` ma typ `ContextKey<UUID>` z FMZ Core.
+
+```java
+var execution = ExecutionContext.empty().with(CORRELATION_ID, requestId);
+var saved = dispatcher.withContext(execution).execute(createDTO);
+var rows = dispatcher.withContext(execution).perform(queryDTO, ResultStrategy.all());
+var mapped = adapter.withContext(execution).execute(source);
+```
+
+`CommandAdapter.withContext` obejmuje tym samym zakresem mapowanie wejścia i wyniku, choć oba pozostają poza transakcją dispatchera. Metoda zwraca nowy adapter. Po wyjątku mapowania wraca poprzedni zakres. Metadane nie pozwalają na zapis z zapytania.
+
+[AssemblerContextSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblerContextSpec.groovy)
+
 ## Kiedy assembler może uruchomić komendę?
 
 Gdy FMZ wykonuje publiczne zapytanie, zarówno mapowanie wejścia przez `QueryAssembler`, jak i synchroniczne mapowanie wyniku odbywają się w ramach tego zapytania. Wywołanie `dispatcher.execute(...)` w którymkolwiek z tych miejsc powoduje `CommandInQueryException`, również przy wstrzykniętym dispatcherze. Zapis umieść w komendzie. Jeśli komenda musi najpierw odczytać dane, zleć zapis po powrocie z `perform(...)`.
