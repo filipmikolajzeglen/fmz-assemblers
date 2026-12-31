@@ -158,8 +158,9 @@ class AssemblingQueryPerformerSpec extends Specification {
       1 * backend.perform(_ as InternalQuery, _) >> { internal, window ->
          assert window.cursor == 'before'
          assert window.orders*.property == ['column_title']
-         window.expandCursor([1, 2], 'after')
+         window.expandCursor([1, 2], 'earlier', 'after')
       }
+      result.previousCursor == 'earlier'
       result.nextCursor == 'after'
       result.content == ['v1','v2']
       labels.batches == [[1,2]]

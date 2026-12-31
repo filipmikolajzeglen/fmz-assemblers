@@ -1,13 +1,34 @@
 # FMZ Assemblers
 
-Small, typed mappings for Java 21. The only required runtime library is `fmz-values`.
-The optional `com.filipmikolajzeglen.assemblers.cqrs` package works with FMZ CQRS.
+**English** · [Polski](README.pl.md)
 
-## Install locally
+Turn a DTO into a command or query and map its result back to a DTO. The caller only needs `Dispatcher`. The same mapping library works on its own with Java 21 and `fmz-values`.
 
-Use Maven with `com.filipmikolajzeglen:fmz-parent:2.0.4` available. Install `fmz-values:1.0.0-SNAPSHOT`, then `fmz-cqrs-core` and
-`fmz-cqrs-persistence` at `2.0.5-SNAPSHOT` first. Run `mvn clean install` here with Docker running.
-The integration tests start PostgreSQL 16 with Testcontainers. Persistence is test-scoped.
+```java
+var query = ExampleEntityQueryDTO.builder()
+      .withActive(Input.of(true))
+      .withColumns(Input.of(List.of(ExampleEntityColumn.LABEL)))
+      .build();
+
+var first = dispatcher.perform(query, ResultStrategy.cursor(20));
+if (first.hasNext()) {
+    var second = dispatcher.perform(query, ResultStrategy.cursor(20, first.getNextCursor()));
+}
+```
+
+The [working example](https://github.com/filipmikolajzeglen/fmz-cqrs-example) returns the labels of active entities. The dispatcher discovers the input assembler. That assembler supplies the result assembler. The application never passes a third argument to `perform`.
+
+## Choose a mapping
+
+| Need | API |
+| --- | --- |
+| Construct a record or convert one value | `Assembler.of(...)` |
+| Fill a DTO using setters and check field coverage | `StandardMapper.builder(...)` |
+| Dispatch a public query and map results, including pages | `QueryAssembler` |
+| Dispatch a public command that returns a DTO | `CommandAssembler` |
+| Dispatch a command with no public result | `VoidCommandAssembler` |
+
+## Installation
 
 ```xml
 <dependency>
@@ -17,219 +38,100 @@ The integration tests start PostgreSQL 16 with Testcontainers. Persistence is te
 </dependency>
 ```
 
-Applications using the `cqrs` package also need
-`com.filipmikolajzeglen.cqrs:fmz-cqrs-core:2.0.5-SNAPSHOT` on the classpath.
+For CQRS operations add `com.filipmikolajzeglen.cqrs:fmz-cqrs-core:2.0.5-SNAPSHOT`. To build this repository locally, install `fmz-parent:2.0.4`, `fmz-values:1.0.0-SNAPSHOT`, core and persistence (`2.0.5-SNAPSHOT`). Run `mvn clean install` with Docker running for the PostgreSQL 16 tests. Persistence is a test dependency.
 
-## Map values
-
-```java
-record Minutes(int value) {
-    Minutes {
-        if (value < 1 || value > 1440) throw new IllegalArgumentException("minutes");
-    }
-}
-record Row(long id, String label, Minutes duration, String note) {}
-record Summary(long id, String label) {}
-record Detail(Summary service, int minutes) {}
-
-Assembler<Row, Summary> summary = Assembler.of(row -> new Summary(row.id(), row.label()));
-Assembler<Row, Detail> detail = Assembler.of(row ->
-    new Detail(summary.assemble(row), row.duration().value()));
-Assembler<Row, String> label = summary.andThen(Summary::label);
-
-List<Summary> pageItems = summary.list(rows);
-Optional<Detail> maybeDetail = detail.optional(maybeRow);
-```
-
-`Assembler.of` rejects null inputs and null outputs. Direct implementations of `assemble` must honor
-the same contract. `list` preserves order and duplicates and returns an unmodifiable list.
-Use `optional` for absence. A null result from an assembler is an error even for an optional source.
-
-An assembler may depend on other assemblers. Use constructor injection or a factory bean in the application.
-Give each view a distinct type or qualifier. Keep request data and I/O out of shared mappings.
-
-## Preserve the intent of a DTO field
-
-```java
-Assembler<String, String> trim = Assembler.of(String::strip);
-var mapper = StandardMapper.builder(Options.class, Target::new)
-    .from(Options::label).convertWith(trim::input).to(Target::setLabel)
-    .from(Options::caption).convertWith(trim::choice).to(Target::setCaption)
-    .build();
-```
-
-`Assembler.input` and `Assembler.choice` preserve omitted inputs, delegated choices and explicit nulls without invoking the assembler. For a concrete input, the assembler must return a non-null result. Raw `Input.map` and `Choice.map` also invoke their function for explicit nulls. Use `optional` for a Java `Optional` result. The [compiled example](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) exercises both method references.
-
-## Domain values at the DTO boundary
-
-Pass an already typed value such as `Input<ExampleMinutes>` straight through the command assembler. Convert only properties that have a different type in the DTO.
+## 1. Convert a value
 
 ```java
 Assembler<String, ExampleLabel> label = Assembler.of(ExampleLabel::new);
-Input<ExampleLabel> change = label.input(dto.getLabel());
+var normalized = label.assemble("  A  ");
+Input<ExampleLabel> change = label.input(Input.of("  B  "));
 ```
 
-`input` preserves omission and explicit null. The constructor runs only for concrete values. Use `Input<@NotBlank String>` on the DTO if a supplied label is required. With FMZ validation enabled, the dispatcher checks the DTO before assembly and checks the internal operation when it is dispatched.
+`assemble` requires a non-null input and output. `input` and `choice` preserve omission, delegation and explicit null without calling the constructor. An already typed `Input<ExampleMinutes>` can pass through unchanged. Use `optional` for `Optional`, `list` to keep order and duplicates in an unmodifiable list, and `andThen` to chain conversions.
 
-For an output projection, use `.from(ExampleEntity::getLabel).nullSafe().convertWith(ExampleLabel::value).to(ExampleEntityDTO::setLabel)`. This avoids invoking the converter when the query omitted the column.
+## 2. Define the result assembler
 
-## Define a fluent mapper
-
-For a mutable target with setters, declare the source fields once. The result is an `Assembler`
-that also implements `Mapper.fill(target, source)` and `fillOrAssemble(target, source)`.
-
-```java
-record Request(String label, Integer minutes, List<String> tags, String internalNote) {}
-
-Assembler<String, String> trim = Assembler.of(String::strip);
-Mapper<Request, ServiceDto> mapper = StandardMapper.builder(Request.class, ServiceDto.class)
-    .from(Request::label).assembleWith(trim).to(ServiceDto::setTitle)
-    .from(Request::minutes).nullSafe().convertWith(Minutes::new).to(ServiceDto::setDuration)
-    .from(Request::tags).beginStream(List::stream)
-        .assembleElementsWith(trim).collectToList().to(ServiceDto::setTags)
-    .ignore(Request::internalNote)
-    .build();
-
-ServiceDto created = mapper.assemble(request);
-mapper.fill(existingDto, request);
-```
-
-- `build()` checks declared instance fields, including inherited fields. Static, transient and synthetic
-  fields are excluded. A new field, a misspelled field or a field both mapped and ignored fails validation.
-  The same source field can feed several destinations. Conditions count toward declared coverage.
-- Use direct getter references, including `isActive` and record accessors. The builder reads method reference
-  metadata at configuration time. For a lambda, a nonstandard property or a closed Java module, use
-  `from("label", r -> r.label().strip())` and `ignore("internalNote")`.
-- `fromUnhandled(reader)` and `fromSource()` supply derived values without claiming field coverage.
-  `fromNested(Request::owner).next(Owner::name).endNested()` handles a missing intermediate object as null.
-  `fromEnum(Source::status).convertTo(TargetStatus.class)` matches constants by name.
-- `nullSafe()` propagates null through subsequent conversions to the setter. For patch operations where null
-  should leave the old value untouched, use `conditional(r -> r.minutes() != null)` and `endConditional()`.
-  `check(predicate)` throws if its condition fails. Steps run in order, so put checks before mutations.
-- `collectToList()` returns an unmodifiable list. `convertElementsWith(function)` and `collect(collector)`
-  support arbitrary transformations and collectors.
-- Supply a no-argument target constructor or use `StandardMapper.builder(Request.class, ServiceDto::new)`
-  with a factory returning a fresh instance. For immutable targets use `Assembler.of` with a constructor.
-  Keep shared converters stateless. A built mapper snapshots its steps.
-
-See [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) for
-compiled mappings, conditional updates and optional JPA columns. The internal query loads the full
-entity by default. The input assembler supplies the two getters needed by the public view.
-
-## Call an autonomous query directly or through a DTO
-
-Internal callers can use `dispatcher.perform(MyEntityQuery.of(true), ResultStrategy.all())`.
-The autonomous query holds its filters and calls `context.perform(databaseQuery, strategy)`.
-It needs no separate performer. A separate public request declares the DTO the client receives.
-
-```java
-public record MyEntityDTO(String label, int minutes) {}
-
-public final class MyEntityQueryDTO extends Query<MyEntityDTO> {
-    private final boolean active;
-
-    public MyEntityQueryDTO(boolean active) {
-        this.active = active;
-    }
-
-    public boolean isActive() {
-        return active;
-    }
-}
-```
-
-Register the following two components. Spring uses `@Component`. In Micronaut use `@Singleton`.
-The record component supplies `resultAssembler()`. The input assembler is also the public query
-performer, so no additional bean, XML or dispatcher injection is required.
+The class below comes from `fmz-cqrs-example`. The same mapper serves both commands and queries.
 
 ```java
 @Component
-record MyEntityQueryAssembler(MyEntityDTOAssembler resultAssembler)
-        implements QueryAssembler<MyEntityQueryDTO, MyEntity, MyEntityDTO> {
-    @Override
-    public MyEntityQuery assemble(MyEntityQueryDTO dto) {
-        return MyEntityQuery.of(dto.isActive());
-    }
-}
-
-@Component
-final class MyEntityDTOAssembler implements Assembler<MyEntity, MyEntityDTO> {
-    @Override
-    public MyEntityDTO assemble(MyEntity entity) {
-        return new MyEntityDTO(entity.getLabel(), entity.getMinutes());
-    }
+final class ExampleEntityDTOAssembler extends StandardMapper<ExampleEntity, ExampleEntityDTO>
+{
+   ExampleEntityDTOAssembler()
+   {
+      super(builder(ExampleEntity.class, ExampleEntityDTO.class)
+            .from(ExampleEntity::getId).sortableAs("id").nullSafe().convertWith(ExampleEntityId::new).to(ExampleEntityDTO::setId)
+            .from(ExampleEntity::getLabel).sortableAs("label").nullSafe().convertWith(ExampleLabel::value).to(ExampleEntityDTO::setLabel)
+            .from(ExampleEntity::getMinutes).sortableAs("minutes").to(ExampleEntityDTO::setMinutes)
+            .from(ExampleEntity::getActive).sortableAs("active").to(ExampleEntityDTO::setActive)
+            .from(ExampleEntity::getDescription).sortableAs("description").to(ExampleEntityDTO::setDescription)
+            .ignore(ExampleEntity::getVersion));
+   }
 }
 ```
 
-```java
-List<MyEntityDTO> results = dispatcher.perform(new MyEntityQueryDTO(true), ResultStrategy.all());
-```
+- `from` reads the entity. `to` writes the DTO. `nullSafe` skips conversion for missing columns and passes null to the setter.
+- `sortableAs` declares a public order key. Ordering runs in the database on the original attribute. Hide technical fields with `ignore`.
+- The builder checks source fields, including inherited ones, except static, synthetic and transient fields. A field can feed several destinations. Missing, unknown and conflicting declarations fail at construction. `selectedFields` narrows the check for a known projection. Never save a partial entity.
+- For a local mapper, use `StandardMapper.builder(Source.class, Target.class)...build()`. It creates a new DTO with `assemble`, updates an existing DTO with `fill(target, source)` and accepts a factory such as `Target::new`. Keep shared converters stateless.
 
-The public and internal calls both traverse the current interceptors. The result strategy keeps its
-cardinality and paging metadata. Single results use `assemble`, batches use `list`, and `count` and
-`exist` skip result mapping. For a manual registry add the input assembler to the query performers.
-Register a single binding per public DTO. The autonomous query stays outside the list of performers.
-
-Use a concrete result assembler or inject a factory-produced `Assembler<MyEntity, MyEntityDTO>`.
-For mutable DTOs a factory can return `StandardMapper.builder(...).build()`. With a partial entity,
-`selectedFields` restricts source coverage to selected fields. Never save a partial entity.
-Plain assemblers preserve sort keys. A custom `orderingMapper()` can translate or restrict them.
-`StandardMapper` accepts keys declared with `sortableAs`. Sorting uses the source value before conversion.
-
-## Execute a command DTO
-
-Use `CommandAssembler` for a public command that returns a mapped value. The following example assumes
-`CreateMyEntityCommandDTO extends Command<MyEntityDTO>` and an internal command returning `MyEntity`.
+## 3. Connect the public query
 
 ```java
 @Component
-record CreateMyEntityCommandAssembler(MyEntityDTOAssembler resultAssembler)
-        implements CommandAssembler<CreateMyEntityCommandDTO, MyEntity, MyEntityDTO> {
-    @Override
-    public CreateMyEntityCommand assemble(CreateMyEntityCommandDTO dto) {
-        return CreateMyEntityCommand.of(dto.getLabel(), dto.getMinutes());
-    }
+record ExampleEntityQueryAssembler(ExampleEntityDTOAssembler resultAssembler)
+      implements QueryAssembler<ExampleEntityQueryDTO, ExampleEntity, ExampleEntityDTO>
+{
+   @Override
+   public ExampleEntityQuery assemble(ExampleEntityQueryDTO dto)
+   {
+      return ExampleEntityQuery.builder()
+            .withId(dto.getId())
+            .withActive(dto.getActive())
+            .withMinutes(dto.getMinutes())
+            .withColumns(dto.getColumns().map(columns -> columns.stream()
+                  .<Getter<ExampleEntity, ?>>map(column -> column.getter).toList()))
+            .build();
+   }
 }
 ```
 
-```java
-MyEntityDTO created = dispatcher.execute(request);
-```
+Register the two classes with Spring `@Component` or Micronaut `@Singleton`. A manual `DispatcherRegistry` takes the input assembler in its performers list. The record component implements `resultAssembler()`. Register one binding per public DTO. The autonomous `ExampleEntityQuery` has its own `perform` method.
 
-The result is assembled inside the public command invocation. A failure propagates through the enclosing
-transaction interceptor. For a public `Command<Void>`, implement `VoidCommandAssembler<SaveCommandDTO>`
-with just the `assemble` method. It executes the internal command once and discards any result.
+1. The dispatcher validates the public DTO when a validator is configured.
+2. `assemble` builds the internal query. `context.perform` passes it through the interceptors with translated ordering and a transformed result strategy.
+3. The performer reads the data. A single item uses `assemble`, a collection uses `list`, and `count` and `exist` skip result mapping. Preserve order and row count in custom batch assemblers.
+4. Both cursor tokens pass through unchanged. To go back use `ResultStrategy.cursor(20, second.getPreviousCursor())` when `second.hasPrevious()`. Only visible rows reach the result assembler. The token can contain unselected ordering values.
 
-### Existing integrations
-
-`AssemblingQueryPerformer` supports existing explicit registrations. Use either an explicit performer
-or a `QueryAssembler` for a given public query. `CommandAdapter` remains available for requests
-outside the CQRS command hierarchy. Its result mapping runs after the internal command returns.
-Use `dispatcher.perform(query, strategy)` for every public query, including paged, sliced and cursor results.
-
-With `ResultStrategy.cursor(20)`, the query assembler translates public order names exactly as for `paged`. The data source builds the continuation from the original sort keys before mapping the visible rows. Pass the returned token unchanged to `ResultStrategy.cursor(20, page.getNextCursor())` only when `page.hasNext()` is true. Preserve row count and order in batch assemblers. The DTO can omit all ordering fields. The token itself may still contain their values.
-
-## Check record coverage
+## 4. Connect the create command
 
 ```java
-Coverage.verify(Row.class, Set.of("id", "label", "duration"),
-    Map.of("note", "Visible only to staff"));
+@Component
+record ExampleEntityCreateCommandAssembler(ExampleEntityDTOAssembler resultAssembler)
+      implements CommandAssembler<ExampleEntityCreateCommandDTO, ExampleEntity, ExampleEntityDTO>
+{
+   @Override
+   public ExampleEntityCreateCommand assemble(ExampleEntityCreateCommandDTO dto)
+   {
+      return new ExampleEntityCreateCommand(new ExampleLabel(dto.getLabel()), dto.getMinutes(), dto.getActive());
+   }
+}
 ```
 
-This test helper checks declared component names, missing fields, stale names, overlap and exclusion reasons.
-It cannot prove which accessors the function calls. Test the actual DTO values too.
+Call `dispatcher.execute(request)`. The input assembler is the executor of the public command. An exception while mapping the result propagates through the public transaction interceptor. For `Command<Void>` implement only `assemble` on `VoidCommandAssembler`. For requests outside the command hierarchy, `CommandAdapter` maps the result after the internal command returns. An explicit `AssemblingQueryPerformer` and a `QueryAssembler` are alternative registrations for a query.
 
-## Executable examples
+**Transaction boundary.** With a managed dispatcher, a runtime failure in `CommandAssembler` result mapping can roll back the insert. A standalone `CommandAdapter` maps after the command transaction has committed unless a caller supplied an outer transaction. If mapping must succeed before commit, dispatch the public command DTO. See the [PostgreSQL example](https://github.com/filipmikolajzeglen/fmz-cqrs-example).
 
-- [CommandAssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/CommandAssemblerSpec.groovy)
-  covers nested command execution, void responses and mapping failures.
+### Mapping rules for partial updates
 
-- [AssemblingQueryPerformerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryPerformerSpec.groovy)
-  covers both dispatcher calls, sorting, batch conversion and scalar strategies.
+`nullSafe()` can write null. To keep the current value when an input is absent, use `conditional(...)` and `endConditional()`. Steps run in order, so put `check(predicate)` before setters. For derived values, `fromSource()` and `fromUnhandled(reader)` do not claim field coverage. If a method reference is unavailable, supply the field name explicitly with `from("label", reader)`. For immutable records, test the mapping with `Coverage.verify` and assert the resulting values separately.
 
-- [Catalog.java](src/test/java/com/filipmikolajzeglen/assemblers/Catalog.java) wires typed commands,
-  value objects, summary and detail views with both in-memory and JPA implementations.
-- [ProjectionSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/ProjectionSpec.groovy) exercises
-  all eight result strategies, SQL statement counts, ordering, rollback and optimistic locking.
-- [AssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblerSpec.groovy) covers
-  a second domain, null handling, composition and schema changes.
+## More examples
+
+- [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.
+- [Catalog.java](src/test/java/com/filipmikolajzeglen/assemblers/Catalog.java) — DTO, JPA, `QueryAssembler`, `CommandAssembler`.
+- [AssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblerSpec.groovy) — `Coverage.verify`, `optional`, `andThen`.
+- [AssemblingQueryPerformerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryPerformerSpec.groovy) — `orderingMapper`, `expandCursor`.
+- [CommandAssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/CommandAssemblerSpec.groovy) — `execute`, `VoidCommandAssembler`.
+- [ProjectionSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/ProjectionSpec.groovy) — PostgreSQL, SQL, rollback.
