@@ -131,6 +131,10 @@ Call `dispatcher.execute(request)`. The input assembler is the executor of the p
 
 When FMZ dispatches a public query, both `QueryAssembler` input mapping and synchronous result mapping run inside that query. Calling `dispatcher.execute(...)` from either step raises `CommandInQueryException`, even with an injected dispatcher. Put writes in a command. If the command needs to read first, wait for `perform(...)` to return before dispatching the write.
 
+## When to send a notification
+
+Keep DTO mapping in the assembler. Schedule external work in the internal command or its executor with `context.afterCommit(() -> notifications.send(id))`. If the public `CommandAssembler` fails while mapping the result, the shared transaction rolls back and the notification is discarded. With a standalone `CommandAdapter` and no outer transaction, delivery may already have occurred before result mapping begins. A query assembler cannot schedule an after-commit action.
+
 ## More examples
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.

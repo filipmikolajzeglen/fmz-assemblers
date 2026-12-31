@@ -131,6 +131,10 @@ Wywołaj `dispatcher.execute(request)`. Assembler wejścia jest executorem publi
 
 Gdy FMZ wykonuje publiczne zapytanie, zarówno mapowanie wejścia przez `QueryAssembler`, jak i synchroniczne mapowanie wyniku odbywają się w ramach tego zapytania. Wywołanie `dispatcher.execute(...)` w którymkolwiek z tych miejsc powoduje `CommandInQueryException`, również przy wstrzykniętym dispatcherze. Zapis umieść w komendzie. Jeśli komenda musi najpierw odczytać dane, zleć zapis po powrocie z `perform(...)`.
 
+## Kiedy wysłać powiadomienie
+
+Zostaw mapowanie DTO w assemblerze. W komendzie wewnętrznej lub jej executorze zaplanuj operację zewnętrzną przez `context.afterCommit(() -> notifications.send(id))`. Jeśli publiczny `CommandAssembler` zgłosi wyjątek przy mapowaniu wyniku, wspólna transakcja zostanie wycofana, a powiadomienie pominięte. Przy samodzielnym `CommandAdapter` bez zewnętrznej transakcji wysyłka mogła już nastąpić przed rozpoczęciem mapowania wyniku. Assembler zapytania nie może zaplanować akcji po zatwierdzeniu.
+
 ## Więcej przykładów
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.
