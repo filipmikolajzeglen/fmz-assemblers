@@ -135,6 +135,8 @@ Gdy FMZ wykonuje publiczne zapytanie, zarówno mapowanie wejścia przez `QueryAs
 
 Zostaw mapowanie DTO w assemblerze. W komendzie wewnętrznej lub jej executorze zaplanuj operację zewnętrzną przez `context.afterCommit(() -> notifications.send(id))`. Jeśli publiczny `CommandAssembler` zgłosi wyjątek przy mapowaniu wyniku, wspólna transakcja zostanie wycofana, a powiadomienie pominięte. Przy samodzielnym `CommandAdapter` bez zewnętrznej transakcji wysyłka mogła już nastąpić przed rozpoczęciem mapowania wyniku. Assembler zapytania nie może zaplanować akcji po zatwierdzeniu.
 
+Jeśli wysyłka ma przetrwać restart, użyj [Transactional Outbox](https://github.com/filipmikolajzeglen/fmz-cqrs-persistence/blob/master/README.pl.md#transactional-outbox) z `fmz-cqrs-persistence`. Zapisz wiadomość przez `context.execute(EnqueueMessageCommand.of(topic, payload))` wewnątrz komendy biznesowej. Wysyłkę pozostaw procesowi obsługującemu outbox. Dodatkowa wysyłka tej samej wiadomości w `afterCommit` spowodowałaby duplikat.
+
 ## Więcej przykładów
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.

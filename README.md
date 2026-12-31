@@ -135,6 +135,8 @@ When FMZ dispatches a public query, both `QueryAssembler` input mapping and sync
 
 Keep DTO mapping in the assembler. Schedule external work in the internal command or its executor with `context.afterCommit(() -> notifications.send(id))`. If the public `CommandAssembler` fails while mapping the result, the shared transaction rolls back and the notification is discarded. With a standalone `CommandAdapter` and no outer transaction, delivery may already have occurred before result mapping begins. A query assembler cannot schedule an after-commit action.
 
+For durable delivery use [Transactional Outbox](https://github.com/filipmikolajzeglen/fmz-cqrs-persistence#transactional-outbox) from `fmz-cqrs-persistence`. Enqueue with `context.execute(EnqueueMessageCommand.of(topic, payload))` inside the business command. Only the worker should send that message. A second send from `afterCommit` would duplicate delivery.
+
 ## More examples
 
 - [MappingExample.java](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) — `fromNested`, `fromEnum`, `conditional`, `check`, `beginStream`, `collectToList`, `fromSource`, `fromUnhandled`.
