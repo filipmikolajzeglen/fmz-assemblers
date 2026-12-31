@@ -60,6 +60,19 @@ var mapper = StandardMapper.builder(Options.class, Target::new)
 
 `Assembler.input` and `Assembler.choice` preserve omitted inputs, delegated choices and explicit nulls without invoking the assembler. For a concrete input, the assembler must return a non-null result. Raw `Input.map` and `Choice.map` also invoke their function for explicit nulls. Use `optional` for a Java `Optional` result. The [compiled example](src/test/java/com/filipmikolajzeglen/assemblers/MappingExample.java) exercises both method references.
 
+## Domain values at the DTO boundary
+
+Pass an already typed value such as `Input<ExampleMinutes>` straight through the command assembler. Convert only properties that have a different type in the DTO.
+
+```java
+Assembler<String, ExampleLabel> label = Assembler.of(ExampleLabel::new);
+Input<ExampleLabel> change = label.input(dto.getLabel());
+```
+
+`input` preserves omission and explicit null. The constructor runs only for concrete values. Use `Input<@NotBlank String>` on the DTO if a supplied label is required. With FMZ validation enabled, the dispatcher checks the DTO before assembly and checks the internal operation when it is dispatched.
+
+For an output projection, use `.from(ExampleEntity::getLabel).nullSafe().convertWith(ExampleLabel::value).to(ExampleEntityDTO::setLabel)`. This avoids invoking the converter when the query omitted the column.
+
 ## Define a fluent mapper
 
 For a mutable target with setters, declare the source fields once. The result is an `Assembler`
