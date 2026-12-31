@@ -143,4 +143,26 @@ class AssemblingQueryPerformerSpec extends Specification {
       then:
       thrown(IllegalArgumentException)
    }
+
+   def "a cursor crosses the DTO boundary unchanged while the assembler translates ordering"() {
+      given:
+      def backend = Mock(Dispatcher)
+      def context = new AutonomousQueryContext(backend)
+      def performer = new FindQueryAssembler(labels)
+      def strategy = ResultStrategy.cursor(2, 'before').orderedByAsc('title')
+
+      when:
+      def result = performer.perform(context, new FindQuery(values: [1,2,3]), strategy)
+
+      then:
+      1 * backend.perform(_ as InternalQuery, _) >> { internal, window ->
+         assert window.cursor == 'before'
+         assert window.orders*.property == ['column_title']
+         window.expandCursor([1, 2], 'after')
+      }
+      result.nextCursor == 'after'
+      result.content == ['v1','v2']
+      labels.batches == [[1,2]]
+      labels.singles.empty
+   }
 }

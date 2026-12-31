@@ -205,7 +205,9 @@ with just the `assemble` method. It executes the internal command once and disca
 `AssemblingQueryPerformer` supports existing explicit registrations. Use either an explicit performer
 or a `QueryAssembler` for a given public query. `CommandAdapter` remains available for requests
 outside the CQRS command hierarchy. Its result mapping runs after the internal command returns.
-Use `dispatcher.perform(query, strategy)` for every public query, including paged and sliced results.
+Use `dispatcher.perform(query, strategy)` for every public query, including paged, sliced and cursor results.
+
+With `ResultStrategy.cursor(20)`, the query assembler translates public order names exactly as for `paged`. The data source builds the continuation from the original sort keys before mapping the visible rows. Pass the returned token unchanged to `ResultStrategy.cursor(20, page.getNextCursor())` only when `page.hasNext()` is true. Preserve row count and order in batch assemblers. The DTO can omit all ordering fields. The token itself may still contain their values.
 
 ## Check record coverage
 
