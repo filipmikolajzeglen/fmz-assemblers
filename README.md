@@ -160,3 +160,26 @@ For durable delivery use [Transactional Outbox](https://github.com/filipmikolajz
 - [AssemblingQueryPerformerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryPerformerSpec.groovy) — `orderingMapper`, `expandCursor`.
 - [CommandAssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/CommandAssemblerSpec.groovy) — `execute`, `VoidCommandAssembler`.
 - [ProjectionSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/ProjectionSpec.groovy) — PostgreSQL, SQL, rollback.
+
+## Declaring a public operation
+
+Place `@ApiOperation` on the server-side input assembler. The public DTO does not import the internal command. The optional `target` allows grants by internal operation name.
+
+```java
+@ApiOperation(value = "example-entity.create", groups = "example-entity.manage",
+      target = ExampleEntityCreateCommand.class,
+      rest = "POST /entities", grpc = "/example.v1.Entities/Create")
+```
+
+For a class without annotations, register the binding with the builder.
+
+```java
+var catalog = ApiCatalog.builder()
+      .operation(ExampleEntityCreateCommandDTO.class, "example-entity.create",
+            method -> method.target(ExampleEntityCreateCommand.class)
+                  .groups("example-entity.manage")
+                  .rest("POST /entities").grpc("/example.v1.Entities/Create"))
+      .build();
+```
+
+The catalog rejects duplicate DTO types, IDs or routes. Use `ClientSettings.configure` to add explicit bindings. The annotation is metadata. [FMZ Security](https://github.com/filipmikolajzeglen/fmz-security) and its dispatcher policy enforce permissions.

@@ -160,3 +160,26 @@ Jeśli wysyłka ma przetrwać restart, użyj [Transactional Outbox](https://gith
 - [AssemblingQueryPerformerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/AssemblingQueryPerformerSpec.groovy) — `orderingMapper`, `expandCursor`.
 - [CommandAssemblerSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/CommandAssemblerSpec.groovy) — `execute`, `VoidCommandAssembler`.
 - [ProjectionSpec](src/test/groovy/com/filipmikolajzeglen/assemblers/ProjectionSpec.groovy) — PostgreSQL, SQL, rollback.
+
+## Deklaracja publicznej metody
+
+Umieść `@ApiOperation` na assemblerze wejściowym po stronie serwera. Publiczne DTO nie importuje klasy komendy. Nazwa `target` jest opcjonalnym powiązaniem do nadawania praw przez nazwę operacji wewnętrznej.
+
+```java
+@ApiOperation(value = "example-entity.create", groups = "example-entity.manage",
+      target = ExampleEntityCreateCommand.class,
+      rest = "POST /entities", grpc = "/example.v1.Entities/Create")
+```
+
+Alternatywą dla klasy bez adnotacji jest rejestracja przez builder.
+
+```java
+var catalog = ApiCatalog.builder()
+      .operation(ExampleEntityCreateCommandDTO.class, "example-entity.create",
+            method -> method.target(ExampleEntityCreateCommand.class)
+                  .groups("example-entity.manage")
+                  .rest("POST /entities").grpc("/example.v1.Entities/Create"))
+      .build();
+```
+
+Katalog odrzuca podwójną rejestrację typu DTO, identyfikatora lub trasy. Własne powiązania można dodać w `ClientSettings.configure`. Adnotacja sama w sobie nie egzekwuje uprawnień. Za egzekwowanie odpowiada [FMZ Security](https://github.com/filipmikolajzeglen/fmz-security) i jego polityka w dispatcherze.
